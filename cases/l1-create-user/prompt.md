@@ -1,7 +1,36 @@
-Aturan: TypeScript strict, ESM, hanya boleh import dari "fastify". Buat satu file `app.ts` yang meng-export `async function buildApp()` yang mengembalikan instance Fastify (jangan panggil listen).
-Semua response HTTP dari API yang kamu buat memakai envelope { meta: { code, status, message }, data }. meta.code sama dengan HTTP status, meta.status bernilai "success" atau "error". Saat error, data = null. Input tidak valid dibalas 422.
+Environment:
+- Gunakan TypeScript strict dan ESM.
+- Project menggunakan Fastify 5.
+- Buat satu file lengkap bernama `app.ts`.
+- Import `Fastify` dari package `fastify`.
+- Node.js built-in modules, termasuk `node:crypto`, boleh digunakan.
+- Jangan import package pihak ketiga selain `fastify`.
+- Export `async function buildApp()` yang mengembalikan instance Fastify.
+- Jangan memanggil `listen()`; test akan menggunakan `app.inject()`.
+- Pastikan tipe request body aman untuk TypeScript strict. Jangan gunakan `any`.
 
-Endpoint: POST /users, body { name: string (minimal 3 karakter), wajib }.
-Sukses: 201, data = { id: string, name: string }.
+Semua response HTTP memakai envelope:
+`{ meta: { code, status, message }, data }`.
+- `meta.code` harus sama dengan HTTP status.
+- `meta.status` bernilai `"success"` atau `"error"`.
+- Untuk error, `data` harus `null`.
 
-Jawabanmu harus berupa source code lengkap app.ts dalam satu blok ```typescript. Jangan menulis contoh response JSON atau penjelasan.
+Buat endpoint berikut:
+
+`POST /users`
+
+Request body:
+- `name` wajib berupa string.
+- Panjang minimal 3 karakter.
+- Jika `name` hilang, bukan string, atau kurang dari 3 karakter, balas HTTP 422 dengan envelope error.
+- Jangan menerima nilai non-string sebagai nama.
+
+Response sukses:
+- HTTP 201.
+- Envelope success.
+- `data` berisi `{ id: string, name: string }`.
+- Buat `id` menggunakan `randomUUID` dari `node:crypto`.
+
+Output:
+- Keluarkan hanya satu blok kode TypeScript yang berisi seluruh isi `app.ts`.
+- Jangan menulis penjelasan, contoh JSON terpisah, atau teks sebelum/sesudah blok kode.
