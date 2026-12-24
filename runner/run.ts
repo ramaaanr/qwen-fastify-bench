@@ -5,13 +5,16 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { parseArgs, promisify } from 'node:util'
 import { extractCode } from './extract-code.js'
+import { buildRepairMessages, shouldAttemptRepair } from './repair.js'
 
 const exec = promisify(execFile)
 const { values: args } = parseArgs({ options: {
   case: { type: 'string' }, runs: { type: 'string', default: '5' },
-  think: { type: 'boolean', default: false }, validate: { type: 'boolean', default: false },
+  think: { type: 'boolean', default: false }, repair: { type: 'boolean', default: false },
+  validate: { type: 'boolean', default: false },
 } })
 const config = JSON.parse(await readFile('config.json', 'utf8'))
 const image = 'bench-env'
@@ -23,13 +26,13 @@ async function runTests(caseDir: string, srcDir: string) {
     '-v', `${path.resolve(srcDir)}:/app/src:ro`, '-v', `${path.resolve(caseDir)}:/app/tests:ro`,
     image, 'timeout', '90', 'sh', '-c',
     'npx tsc -p tsconfig.json || exit 10; npx vitest run --configLoader runner || exit 11']
-  const start = Date.now()
+  const start = performance.now()
   try {
     const { stdout, stderr } = await exec('docker', flags, { timeout: 150_000, maxBuffer: 10e6 })
-    return { status: 'PASS', log: stdout + stderr, testMs: Date.now() - start }
+    return { status: 'PASS', log: stdout + stderr, testMs: Math.round(performance.now() - start) }
   } catch (e: any) {
     const codes: Record<number, string> = { 10: 'TYPE_FAIL', 11: 'TEST_FAIL', 124: 'TEST_TIMEOUT' }
-    return { status: codes[e.code] ?? 'DOCKER_ERROR', log: `${e.stdout}${e.stderr}\n${e.message}`, testMs: Date.now() - start }
+    return { status: codes[e.code] ?? 'DOCKER_ERROR', log: `${e.stdout}${e.stderr}\n${e.message}`, testMs: Math.round(performance.now() - start) }
   }
 }
 
@@ -66,7 +69,8 @@ const props: any = await fetch(`${config.baseUrl}/props`).then(r => r.json())
 const out = path.join('results', new Date().toISOString().replace(/[:.]/g, '-'))
 await mkdir(out, { recursive: true })
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({
-  config, thinking: args.think, runs, serverBuild: props.build_info, chatTemplate: props.chat_template,
+  config, thinking: args.think, repair: args.repair, repairAttempts: args.repair ? 1 : 0,
+  runs, serverBuild: props.build_info, chatTemplate: props.chat_template,
   modelSha256: await hashFile(config.modelPath), imageId: imageId.trim(),
 }, null, 2))
 
@@ -86,7 +90,7 @@ for (const name of names) {
     }
     const record: any = { case: name, run: i, seed: request.seed,
       promptHash: createHash('sha256').update(prompt).digest('hex') }
-    const start = Date.now()
+    const start = performance.now()
     try {
       const res = await fetch(`${config.baseUrl}/v1/chat/completions`, {
         dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
@@ -97,7 +101,7 @@ for (const name of names) {
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0, 300)}`)
       const json = JSON.parse(body)
       const choice = json.choices[0]
-      Object.assign(record, { generationMs: Date.now() - start, finishReason: choice.finish_reason,
+      Object.assign(record, { generationMs: Math.round(performance.now() - start), finishReason: choice.finish_reason,
         usage: json.usage, tokPerSec: json.timings?.predicted_per_second })
       const code = extractCode(choice.message.content ?? '')
       if (choice.finish_reason === 'length') record.status = 'OUTPUT_TRUNCATED'
@@ -108,18 +112,87 @@ for (const name of names) {
         await writeFile(path.join(runDir, 'test.log'), test.log)
         Object.assign(record, { status: test.status, testMs: test.testMs })
       }
+
+      record.initialStatus = record.status
+
+      if (args.repair && code && shouldAttemptRepair(record.initialStatus)) {
+        const repairDir = path.join(runDir, 'repair')
+        const repairSrcDir = path.join(repairDir, 'src')
+        await mkdir(repairDir, { recursive: true })
+        await mkdir(repairSrcDir, { recursive: true })
+
+        const diagnosticLog = await readFile(path.join(runDir, 'test.log'), 'utf8')
+        const repairMessages = buildRepairMessages(prompt, code, diagnosticLog)
+        const repairRequest = { ...request, messages: repairMessages, seed: request.seed + 1_000_000 }
+        record.repairAttempted = true
+        record.repairSeed = repairRequest.seed
+        record.repairPromptHash = createHash('sha256')
+          .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\\n'))
+          .digest('hex')
+
+        const repairStart = performance.now()
+        try {
+          const repairRes = await fetch(`${config.baseUrl}/v1/chat/completions`, {
+            dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(repairRequest), signal: AbortSignal.timeout(config.requestTimeoutMs),
+          })
+          const repairBody = await repairRes.text()
+          await writeFile(path.join(repairDir, 'raw.json'), JSON.stringify({
+            request: repairRequest, httpStatus: repairRes.status, body: repairBody,
+          }, null, 2))
+          if (!repairRes.ok) throw new Error(`HTTP ${repairRes.status}: ${repairBody.slice(0, 300)}`)
+
+          const repairJson = JSON.parse(repairBody)
+          const repairChoice = repairJson.choices[0]
+          Object.assign(record, {
+            repairGenerationMs: Math.round(performance.now() - repairStart),
+            repairFinishReason: repairChoice.finish_reason,
+            repairUsage: repairJson.usage,
+            repairTokPerSec: repairJson.timings?.predicted_per_second,
+          })
+
+          const repairedCode = extractCode(repairChoice.message.content ?? '')
+          let repairStatus: string
+
+          if (repairChoice.finish_reason === 'length') repairStatus = 'OUTPUT_TRUNCATED'
+          else if (!repairedCode) repairStatus = 'NO_CODE'
+          else {
+            await writeFile(path.join(repairSrcDir, 'app.ts'), repairedCode)
+            const repairTest = await runTests(dir, repairSrcDir)
+            await writeFile(path.join(repairDir, 'test.log'), repairTest.log)
+            record.repairTestMs = repairTest.testMs
+            repairStatus = repairTest.status
+          }
+
+          record.repairStatus = repairStatus
+          if (['PASS', 'TYPE_FAIL', 'TEST_FAIL'].includes(repairStatus)) {
+            record.status = repairStatus
+          }
+        } catch (e: any) {
+          record.repairStatus = e.name === 'TimeoutError' ? 'MODEL_TIMEOUT' : 'API_ERROR'
+          record.repairError = String(e.cause?.message ?? e.message)
+        }
+      }
     } catch (e: any) {
       record.status = e.name === 'TimeoutError' ? 'MODEL_TIMEOUT' : 'API_ERROR'
       record.error = String(e.cause?.message ?? e.message)
     }
     results.push(record)
-    console.log(`${name} #${i}: ${record.status}`)
+    console.log(`${name} #${i}: ${record.status}${record.repairStatus ? ` (repair: ${record.repairStatus})` : ''}`)
     // ditulis tiap run supaya hasil tidak hilang kalau proses berhenti
     const summary = names.map(n => {
       const all = results.filter(r => r.case === n)
       const valid = all.filter(r => !['API_ERROR', 'DOCKER_ERROR'].includes(r.status))
-      return { case: n, samples: valid.length, pass: valid.filter(r => r.status === 'PASS').length,
-        anyPass: valid.some(r => r.status === 'PASS'), infraErrors: all.length - valid.length }
+      return {
+        case: n,
+        samples: valid.length,
+        initialPass: valid.filter(r => r.initialStatus === 'PASS').length,
+        pass: valid.filter(r => r.status === 'PASS').length,
+        repairedPass: valid.filter(r => r.initialStatus && r.initialStatus !== 'PASS' && r.status === 'PASS').length,
+        repairAttempts: all.filter(r => r.repairAttempted).length,
+        anyPass: valid.some(r => r.status === 'PASS'),
+        infraErrors: all.length - valid.length,
+      }
     }).filter(s => s.samples + s.infraErrors > 0)
     await writeFile(path.join(out, 'summary.json'), JSON.stringify({ summary, results }, null, 2))
     if (i === runs && summary.at(-1)) console.table([summary.at(-1)])
