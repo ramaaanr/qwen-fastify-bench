@@ -56,6 +56,33 @@ Path model, sampling, dan batas token ada di `config.json`.
 
 Gunakan L0 untuk memastikan model dapat menghasilkan file Fastify yang valid dan melewati harness. Gunakan L1 dan L2 untuk mengukur kemampuan implementasi API yang lebih realistis. Jangan menyamakan hasil L0 dengan kemampuan coding agent pada repository besar.
 
+## L0-E — One-shot repair loop
+
+L0-E menguji apakah satu siklus feedback dari compiler/test runner dapat memperbaiki kandidat yang gagal. Ini merupakan mode runner opt-in, bukan perubahan pada prompt L0 atau baseline.
+
+Jalankan baseline dan repair dengan case, jumlah run, konfigurasi sampling, serta seed awal yang sama:
+
+```bash
+npm run bench -- --case l0-health-check --runs 5
+npm run bench -- --case l0-health-check --runs 5 --repair
+```
+
+Dengan `--repair`, runner:
+1. Menghasilkan kandidat awal dan menjalankan typecheck serta Vitest.
+2. Jika status awal `TYPE_FAIL` atau `TEST_FAIL`, mengirim satu permintaan repair yang memuat prompt asli, kandidat sebelumnya, dan diagnostic output.
+3. Menjalankan validasi sekali lagi terhadap hasil repair.
+4. Menyimpan output awal dan hasil repair secara terpisah.
+
+Repair tidak dijalankan untuk `PASS`, `NO_CODE`, `OUTPUT_TRUNCATED`, timeout, atau error infrastruktur. Maksimal satu permintaan repair dilakukan untuk setiap sampel. Seed repair deterministik, yaitu seed awal ditambah `1_000_000`.
+
+Output repair disimpan di folder `repair/` pada setiap run. `summary.json` membedakan:
+- `initialPass`: sampel yang lulus pada generasi pertama.
+- `pass`: sampel yang lulus setelah seluruh alur.
+- `repairedPass`: sampel yang awalnya gagal lalu lulus setelah repair.
+- `repairAttempts`: jumlah sampel yang menjalani permintaan repair.
+
+Bandingkan `initialPass`, `pass`, dan `repairedPass`, serta biaya token dan latensi dari permintaan kedua. Jangan menyimpulkan keberhasilan hanya dari `anyPass`.
+
 ## Validasi harness
 
 `npm run test:runner` menjalankan unit test parser output runner.
