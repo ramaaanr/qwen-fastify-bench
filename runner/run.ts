@@ -1,3 +1,5 @@
+import { Agent, fetch } from 'undici'
+const dispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
@@ -91,7 +93,7 @@ for (const name of names) {
     const start = Date.now()
     try {
       const res = await fetch(`${config.baseUrl}/v1/chat/completions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify(request), signal: AbortSignal.timeout(config.requestTimeoutMs),
       })
       const body = await res.text()
