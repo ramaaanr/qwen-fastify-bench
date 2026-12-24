@@ -58,6 +58,8 @@ Gunakan L0 untuk memastikan model dapat menghasilkan file Fastify yang valid dan
 
 ## Validasi harness
 
+`npm run test:runner` menjalankan unit test parser output runner.
+
 `npm run validate` wajib dijalankan setelah menambah atau mengubah case:
 - Reference solution harus menghasilkan `PASS`.
 - Negative fixture harus menghasilkan `TEST_FAIL`.
@@ -70,7 +72,7 @@ Jika validasi gagal, periksa test, fixture, dan environment sebelum menjalankan 
 - `TYPE_FAIL`: kandidat gagal dikompilasi oleh TypeScript.
 - `TEST_FAIL`: kandidat berhasil dikompilasi tetapi test gagal.
 - `OUTPUT_TRUNCATED`: generation berhenti karena batas token.
-- `NO_CODE`: tidak ditemukan blok kode yang dapat diekstrak.
+- `NO_CODE`: response tidak berisi fenced code block maupun raw source yang dikenali parser. Parser menerima fenced TypeScript/JavaScript dan raw source code.
 - `MODEL_TIMEOUT`, `API_ERROR`: masalah request/model.
 - `DOCKER_ERROR`, `TEST_TIMEOUT`: masalah eksekusi atau environment test.
 
