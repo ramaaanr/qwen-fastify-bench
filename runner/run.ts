@@ -6,6 +6,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs, promisify } from 'node:util'
+import { extractCode } from './extract-code.js'
 
 const exec = promisify(execFile)
 const { values: args } = parseArgs({ options: {
@@ -30,11 +31,6 @@ async function runTests(caseDir: string, srcDir: string) {
     const codes: Record<number, string> = { 10: 'TYPE_FAIL', 11: 'TEST_FAIL', 124: 'TEST_TIMEOUT' }
     return { status: codes[e.code] ?? 'DOCKER_ERROR', log: `${e.stdout}${e.stderr}\n${e.message}`, testMs: Date.now() - start }
   }
-}
-
-function extractCode(text: string) {
-  const clean = text.replace(/<think>[\s\S]*?<\/think>/g, '')
-  return [...clean.matchAll(/```(?:typescript|ts)?[ \t]*\r?\n([\s\S]*?)```/g)].at(-1)?.[1]
 }
 
 async function hashFile(file: string) {
