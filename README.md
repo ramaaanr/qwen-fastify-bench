@@ -1,43 +1,101 @@
 # qwen-bench
 
-Benchmark coding TypeScript + Fastify untuk Qwen3.5-4B lokal (llama.cpp Vulkan).
+Benchmark code generation TypeScript + Fastify untuk Qwen3.5-4B lokal melalui llama.cpp.
 
 ## Prasyarat
-Windows 11, Node.js 22+, Docker Desktop (menyala), llama-server di `C:\LLM\bin`.
+
+- Node.js 22+
+- Docker tersedia dari environment tempat runner dijalankan.
+- `llama-server` berjalan dan dapat diakses melalui `config.json`.
+- Docker image benchmark sudah dibangun.
 
 ## Menjalankan
-```powershell
+
+```bash
 npm install
 npm run build:image
-npm run validate        # WAJIB: solution = PASS, negative = TEST_FAIL
-# terminal lain:
-powershell -ExecutionPolicy Bypass -File .\scripts\start-server.ps1
-# terminal pertama:
-npm run bench -- --case l1-create-user --runs 5
-npm run bench           # semua case
-npm run bench -- --think
+npm run validate
 ```
-Path model, sampling, dan batas token ada di `config.json`. Konfigurasi server (ngl 28, c 8192) ada di `scripts/start-server.ps1`.
 
-## Keputusan desain
-| Keputusan | Pro | Kontra |
+Jalankan `llama-server` di terminal terpisah. Konfigurasi server (GPU offload, context, batch, dan port) ada di `scripts/start-server.ps1`.
+
+Mulai dari smoke test paling sederhana:
+
+```bash
+npm run bench -- --case l0-health-check --runs 1
+```
+
+Lanjutkan ke case yang lebih kompleks:
+
+```bash
+npm run bench -- --case l1-create-user --runs 1
+npm run bench -- --case l2-pagination --runs 1
+```
+
+Jalankan semua case dengan lima run:
+
+```bash
+npm run bench
+```
+
+Aktifkan thinking secara terpisah untuk eksperimen:
+
+```bash
+npm run bench -- --case l0-health-check --runs 1 --think
+```
+
+Path model, sampling, dan batas token ada di `config.json`.
+
+## Tingkat kesulitan case
+
+| Case | Fokus | Yang diuji |
 |---|---|---|
-| llama-server via HTTP | Model cukup dimuat sekali, backend bisa diganti | Server harus dijalankan terpisah |
-| Test di Docker tanpa network | Kode model terisolasi | Butuh Docker Desktop |
-| Seed `1000 + run` | Sampel berbeda, seed sepadan antar-model | Determinisme di GPU tidak dijamin |
+| L0 — Health check | Smoke test Fastify | Import, factory `buildApp()`, satu route GET, response JSON |
+| L1 — Create user | API dasar dengan validasi | POST, request body, validasi tipe/panjang, status code, response envelope |
+| L2 — Pagination | Logika query dan pagination | Default query, batas input, slicing data, metadata, dan navigation links |
 
-## Status
-PASS, TEST_FAIL, TYPE_FAIL, TEST_TIMEOUT, NO_CODE, OUTPUT_TRUNCATED, MODEL_TIMEOUT, API_ERROR, DOCKER_ERROR.
-Error harness di luar run (mis. image belum ada) menghentikan proses.
+Gunakan L0 untuk memastikan model dapat menghasilkan file Fastify yang valid dan melewati harness. Gunakan L1 dan L2 untuk mengukur kemampuan implementasi API yang lebih realistis. Jangan menyamakan hasil L0 dengan kemampuan coding agent pada repository besar.
 
-## Output `results/<run-id>/`
-`manifest.json` (konfigurasi, build server, hash model, ID image), `summary.json`, dan per run: `raw.json`, `src/app.ts`, `test.log`.
-`pass / samples` = estimasi pass@1; `anyPass` = minimal satu lulus dari N run.
-API_ERROR dan DOCKER_ERROR tidak dihitung sebagai sampel.
+## Validasi harness
+
+`npm run validate` wajib dijalankan setelah menambah atau mengubah case:
+- Reference solution harus menghasilkan `PASS`.
+- Negative fixture harus menghasilkan `TEST_FAIL`.
+
+Jika validasi gagal, periksa test, fixture, dan environment sebelum menjalankan benchmark model.
+
+## Interpretasi status
+
+- `PASS`: TypeScript dan seluruh test lulus.
+- `TYPE_FAIL`: kandidat gagal dikompilasi oleh TypeScript.
+- `TEST_FAIL`: kandidat berhasil dikompilasi tetapi test gagal.
+- `OUTPUT_TRUNCATED`: generation berhenti karena batas token.
+- `NO_CODE`: tidak ditemukan blok kode yang dapat diekstrak.
+- `MODEL_TIMEOUT`, `API_ERROR`: masalah request/model.
+- `DOCKER_ERROR`, `TEST_TIMEOUT`: masalah eksekusi atau environment test.
+
+## Output
+
+Setiap run disimpan di `results/<run-id>/`:
+- `manifest.json`: konfigurasi, build server, hash model, dan image ID.
+- `summary.json`: ringkasan seluruh run.
+- `raw.json`: request dan response model.
+- `src/app.ts`: kode kandidat.
+- `test.log`: output type-check dan Vitest.
+
+`pass / samples` adalah estimasi pass@1 pada sampel yang valid. `anyPass` menunjukkan setidaknya satu run lulus. API dan Docker errors tidak dihitung sebagai sampel valid.
 
 ## Menambah case
-Folder `cases/<nama>/` berisi `prompt.md`, `app.test.ts`, `solution/app.ts`, `negative/app.ts`. Lalu `npm run validate`.
+
+Buat folder `cases/<nama>/` yang berisi:
+- `prompt.md`
+- `app.test.ts`
+- `solution/app.ts`
+- `negative/app.ts`
+
+Pastikan prompt hanya berisi requirement yang memang boleh diketahui model. Simpan test dan fixture sebagai oracle evaluasi, lalu jalankan `npm run validate`.
 
 ## Batasan
-- Test tidak masuk prompt, tetapi satu container dengan kode kandidat, jadi kode jahat masih bisa membacanya.
-- Belum ada: lint, repair loop, UI, metrik RAM/GPU.
+
+- Test dan kandidat berada dalam container yang sama. Kode kandidat secara teknis dapat membaca file test; test belum benar-benar tersembunyi.
+- Harness saat ini belum menyediakan lint, repair loop, UI, atau metrik RAM/GPU.
