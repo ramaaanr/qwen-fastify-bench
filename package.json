@@ -1,0 +1,10 @@
+{
+  "name": "qwen-bench", "private": true, "type": "module",
+  "scripts": {
+    "build:image": "docker build -t bench-env docker",
+    "validate": "tsx runner/run.ts --validate",
+    "bench": "tsx runner/run.ts",
+    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --types node runner/run.ts"
+  },
+  "devDependencies": { "tsx": "4.20.5", "typescript": "5.9.2", "@types/node": "22.18.0" }
+}
