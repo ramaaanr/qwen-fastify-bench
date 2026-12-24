@@ -85,7 +85,7 @@ Bandingkan `initialPass`, `pass`, dan `repairedPass`, serta biaya token dan late
 
 ## Validasi harness
 
-`npm run test:runner` menjalankan unit test parser output runner.
+`npm run test:runner` menjalankan unit test parser output dan pembentukan repair prompt.
 
 `npm run validate` wajib dijalankan setelah menambah atau mengubah case:
 - Reference solution harus menghasilkan `PASS`.
@@ -108,9 +108,12 @@ Jika validasi gagal, periksa test, fixture, dan environment sebelum menjalankan 
 Setiap run disimpan di `results/<run-id>/`:
 - `manifest.json`: konfigurasi, build server, hash model, dan image ID.
 - `summary.json`: ringkasan seluruh run.
-- `raw.json`: request dan response model.
-- `src/app.ts`: kode kandidat.
-- `test.log`: output type-check dan Vitest.
+- `raw.json`: request dan response generasi awal.
+- `src/app.ts`: kode kandidat awal.
+- `test.log`: output type-check dan Vitest awal.
+- `repair/raw.json`: request dan response repair, jika repair dijalankan.
+- `repair/src/app.ts`: kode hasil repair.
+- `repair/test.log`: output validasi hasil repair.
 
 `pass / samples` adalah estimasi pass@1 pada sampel yang valid. `anyPass` menunjukkan setidaknya satu run lulus. API dan Docker errors tidak dihitung sebagai sampel valid.
 
@@ -127,4 +130,4 @@ Pastikan prompt hanya berisi requirement yang memang boleh diketahui model. Simp
 ## Batasan
 
 - Test dan kandidat berada dalam container yang sama. Kode kandidat secara teknis dapat membaca file test; test belum benar-benar tersembunyi.
-- Harness saat ini belum menyediakan lint, repair loop, UI, atau metrik RAM/GPU.
+- Harness saat ini belum menyediakan lint, UI, atau metrik RAM/GPU. Repair loop dibatasi satu kali dan tidak memakai lint atau test tambahan.
