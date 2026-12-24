@@ -127,7 +127,7 @@ for (const name of names) {
         record.repairAttempted = true
         record.repairSeed = repairRequest.seed
         record.repairPromptHash = createHash('sha256')
-          .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\\n'))
+          .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\n'))
           .digest('hex')
 
         const repairStart = performance.now()
