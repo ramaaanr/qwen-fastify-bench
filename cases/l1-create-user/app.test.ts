@@ -10,7 +10,7 @@ test('membuat user', async () => {
   expect(typeof res.json().data.id).toBe('string')
 })
 
-test.each([{ name: 'ab' }, {}])('menolak %o', async payload => {
+test.each([{ name: 'ab' }, {}, { name: 123 }])('menolak input tidak valid %o', async payload => {
   const res = await post(payload)
   expect(res.statusCode).toBe(422)
   expect(res.json()).toMatchObject({ meta: { code: 422, status: 'error' }, data: null })
