@@ -8,6 +8,8 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parseArgs, promisify } from 'node:util'
 import { extractCode } from './extract-code.js'
+import { loadRuntimeConfig, configForManifest } from './config.js'
+import { buildChatCompletionRequest, buildRequestHeaders } from './llm.js'
 import { buildRepairMessages, MAX_REPAIR_ATTEMPTS, shouldAttemptRepair } from './repair.js'
 
 const exec = promisify(execFile)
@@ -16,7 +18,7 @@ const { values: args } = parseArgs({ options: {
   think: { type: 'boolean', default: false }, repair: { type: 'boolean', default: false },
   validate: { type: 'boolean', default: false },
 } })
-const config = JSON.parse(await readFile('config.json', 'utf8'))
+const config = await loadRuntimeConfig()
 const image = 'bench-env'
 
 async function runTests(caseDir: string, srcDir: string) {
@@ -36,8 +38,8 @@ async function runTests(caseDir: string, srcDir: string) {
   }
 }
 
-async function hashFile(file: string) {
-  if (!existsSync(file)) return null
+async function hashFile(file?: string) {
+  if (!file || !existsSync(file)) return null
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file)) hash.update(chunk)
   return hash.digest('hex')
@@ -65,13 +67,25 @@ if (args.validate) {
 const runs = Number(args.runs)
 if (!Number.isInteger(runs) || runs < 1) throw new Error('--runs harus bilangan bulat >= 1')
 
-const props: any = await fetch(`${config.baseUrl}/props`).then(r => r.json())
+let props: any = null
+if (config.propsUrl) {
+  try {
+    const propsResponse = await fetch(config.propsUrl, {
+      dispatcher,
+      signal: AbortSignal.timeout(Math.min(config.requestTimeoutMs, 15_000)),
+    })
+    if (propsResponse.ok) props = await propsResponse.json()
+    else console.warn(`Metadata endpoint returned HTTP ${propsResponse.status}; continuing without /props metadata.`)
+  } catch (error: any) {
+    console.warn(`Could not read optional /props metadata: ${error.message}`)
+  }
+}
 const out = path.join('results', new Date().toISOString().replace(/[:.]/g, '-'))
 await mkdir(out, { recursive: true })
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({
-  config, thinking: args.think, repair: args.repair,
+  config: configForManifest(config), thinking: args.think, repair: args.repair,
   maxRepairAttempts: args.repair ? MAX_REPAIR_ATTEMPTS : 0,
-  runs, serverBuild: props.build_info, chatTemplate: props.chat_template,
+  runs, serverBuild: props?.build_info ?? null, chatTemplate: props?.chat_template ?? null,
   modelSha256: await hashFile(config.modelPath), imageId: imageId.trim(),
 }, null, 2))
 
@@ -83,18 +97,19 @@ for (const name of names) {
     const runDir = path.join(out, name, `run-${i}`)
     const srcDir = path.join(runDir, 'src')
     await mkdir(srcDir, { recursive: true })
-    const request = {
-      model: config.model, messages: [{ role: 'user', content: prompt }], ...config.sampling,
-      seed: 1000 + i, cache_prompt: false,
-      max_tokens: args.think ? config.maxTokensThinking : config.maxTokens,
-      chat_template_kwargs: { enable_thinking: args.think },
-    }
-    const record: any = { case: name, run: i, seed: request.seed,
+    const seed = 1000 + i
+    const request = buildChatCompletionRequest(config, {
+      messages: [{ role: 'user', content: prompt }],
+      seed,
+      maxTokens: args.think ? config.maxTokensThinking : config.maxTokens,
+      thinking: args.think,
+    })
+    const record: any = { case: name, run: i, seed,
       promptHash: createHash('sha256').update(prompt).digest('hex') }
     const start = performance.now()
     try {
-      const res = await fetch(`${config.baseUrl}/v1/chat/completions`, {
-        dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
+      const res = await fetch(config.chatCompletionsUrl, {
+        dispatcher, method: 'POST', headers: buildRequestHeaders(config.apiKey),
         body: JSON.stringify(request), signal: AbortSignal.timeout(config.requestTimeoutMs),
       })
       const body = await res.text()
@@ -129,11 +144,12 @@ for (const name of names) {
           await mkdir(attemptSrcDir, { recursive: true })
 
           const repairMessages = buildRepairMessages(prompt, candidate, diagnosticLog, attempt)
-          const repairRequest = {
-            ...request,
+          const repairRequest = buildChatCompletionRequest(config, {
             messages: repairMessages,
-            seed: request.seed + attempt * 1_000_000,
-          }
+            seed: seed + attempt * 1_000_000,
+            maxTokens: args.think ? config.maxTokensThinking : config.maxTokens,
+            thinking: args.think,
+          })
           const repairPromptHash = createHash('sha256')
             .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\n'))
             .digest('hex')
@@ -144,13 +160,13 @@ for (const name of names) {
           let nextDiagnostics: string | null = null
           const attemptRecord: any = {
             attempt,
-            seed: repairRequest.seed,
+            seed: seed + attempt * 1_000_000,
             promptHash: repairPromptHash,
           }
 
           try {
-            const repairRes = await fetch(`${config.baseUrl}/v1/chat/completions`, {
-              dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
+            const repairRes = await fetch(config.chatCompletionsUrl, {
+              dispatcher, method: 'POST', headers: buildRequestHeaders(config.apiKey),
               body: JSON.stringify(repairRequest), signal: AbortSignal.timeout(config.requestTimeoutMs),
             })
             const repairBody = await repairRes.text()

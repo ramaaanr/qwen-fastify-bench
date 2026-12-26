@@ -1,12 +1,12 @@
 # qwen-bench
 
-Benchmark code generation TypeScript + Fastify untuk Qwen3.5-4B lokal melalui llama.cpp.
+Benchmark code generation TypeScript + Fastify melalui API chat-completions. Default provider adalah Qwen3.5-4B lokal melalui llama.cpp; provider lain dapat dipilih lewat `.env`.
 
 ## Prasyarat
 
 - Node.js 22+
 - Docker tersedia dari environment tempat runner dijalankan.
-- `llama-server` berjalan dan dapat diakses melalui `config.json`.
+- `llama-server` berjalan jika menggunakan provider lokal, atau API key dan akses jaringan jika menggunakan provider hosted.
 - Docker image benchmark sudah dibangun.
 
 ## Menjalankan
@@ -17,7 +17,7 @@ npm run build:image
 npm run validate
 ```
 
-Jalankan `llama-server` di terminal terpisah. Konfigurasi server (GPU offload, context, batch, dan port) ada di `scripts/start-server.ps1`.
+Untuk provider llama.cpp, jalankan `llama-server` di terminal terpisah. Konfigurasi server (GPU offload, context, batch, dan port) ada di `scripts/start-server.ps1`. Provider hosted tidak memerlukan proses `llama-server`.
 
 Mulai dari smoke test paling sederhana:
 
@@ -44,7 +44,81 @@ Aktifkan thinking secara terpisah untuk eksperimen:
 npm run bench -- --case l0-health-check --runs 1 --think
 ```
 
-Path model, sampling, dan batas token ada di `config.json`.
+Nilai default tetap tersedia di `config.json`; konfigurasi provider/model dapat dioverride melalui `.env` atau environment variables.
+
+## Konfigurasi provider dan model melalui .env
+
+Runner dapat menggunakan llama.cpp lokal atau endpoint chat-completions yang kompatibel dengan OpenAI. Ganti provider, endpoint, model, API key, dan parameter request tanpa mengubah kode.
+
+Salin template environment:
+
+```bash
+cp .env.example .env
+```
+
+Di PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+### llama.cpp lokal (default)
+
+```dotenv
+LLM_PROVIDER=llama.cpp
+LLM_BASE_URL=http://127.0.0.1:8080
+LLM_MODEL=qwen3.5-4b-q4_k_m
+```
+
+Untuk provider ini, default endpoint adalah `/v1/chat/completions`. Runner juga membaca `/props` secara opsional untuk menyimpan metadata build dan chat template. Pengaturan `top_k`, `cache_prompt`, dan `chat_template_kwargs.enable_thinking` mengikuti perilaku llama.cpp sebelumnya.
+
+### NVIDIA API
+
+Isi `.env` seperti berikut, lalu masukkan API key NVIDIA Anda:
+
+```dotenv
+LLM_PROVIDER=openai-compatible
+LLM_BASE_URL=https://integrate.api.nvidia.com/v1
+LLM_CHAT_COMPLETIONS_PATH=/chat/completions
+NVIDIA_API_KEY=replace-with-your-nvidia-api-key
+LLM_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
+LLM_MAX_TOKENS=4096
+LLM_TEMPERATURE=1
+LLM_TOP_P=0.95
+LLM_EXTRA_BODY_JSON={"chat_template_kwargs":{"enable_thinking":false}}
+```
+
+Runner akan mengirim POST ke `https://integrate.api.nvidia.com/v1/chat/completions` dengan header `Authorization: Bearer ...`. Field `chat_template_kwargs` dikirim sebagai bagian dari JSON body. Jangan commit `.env`; file tersebut sudah masuk `.gitignore`.
+
+### Environment variables yang tersedia
+
+| Variable | Fungsi |
+|---|---|
+| `LLM_PROVIDER` | `llama.cpp` atau `openai-compatible` |
+| `LLM_BASE_URL` | Base URL provider |
+| `LLM_CHAT_COMPLETIONS_PATH` | Path endpoint; default mengikuti provider |
+| `LLM_CHAT_COMPLETIONS_URL` | URL lengkap; override base URL + path |
+| `LLM_API_KEY` | API key generik; alternatif untuk provider key |
+| `NVIDIA_API_KEY` / `OPENAI_API_KEY` | API key provider |
+| `LLM_MODEL` | Model ID yang dikirim ke API |
+| `LLM_MODEL_PATH` | Path model lokal untuk hash manifest |
+| `LLM_MAX_TOKENS` | Batas output normal |
+| `LLM_MAX_TOKENS_THINKING` | Batas output saat menjalankan `--think` |
+| `LLM_TEMPERATURE`, `LLM_TOP_P`, `LLM_TOP_K` | Sampling override |
+| `LLM_REQUEST_TIMEOUT_MS` | Timeout request ke model |
+| `LLM_SEND_SEED` | Mengirim seed deterministik (default `true`) |
+| `LLM_EXTRA_BODY_JSON` | JSON object untuk parameter khusus provider |
+| `LLM_PROPS_URL` | Endpoint metadata opsional; nilai `none` menonaktifkannya |
+
+Prioritas konfigurasi: environment variable dari shell, lalu `.env`, lalu nilai default dari `config.json`. API key tidak ditulis ke manifest; hanya status apakah API key dikonfigurasi. Untuk provider OpenAI-compatible, field khusus vendor dapat ditambahkan melalui `LLM_EXTRA_BODY_JSON`. Field khusus llama.cpp seperti `cache_prompt` dan `top_k` tidak otomatis dikirim ke provider eksternal.
+
+Untuk menguji benchmark menggunakan NVIDIA:
+
+```bash
+npm run test:runner
+npm run bench -- --case l1-create-user --runs 1
+npm run bench -- --case l1-create-user --runs 1 --repair
+```
 
 ## Tingkat kesulitan case
 
@@ -89,7 +163,7 @@ Bandingkan initial pass rate, final pass rate, recovery rate, token overhead, da
 
 ## Validasi harness
 
-`npm run test:runner` menjalankan unit test parser output dan pembentukan repair prompt.
+`npm run test:runner` menjalankan unit test parser output, repair prompt, pemuatan environment, dan pembentukan request provider.
 
 `npm run validate` wajib dijalankan setelah menambah atau mengubah case:
 - Reference solution harus menghasilkan `PASS`.
