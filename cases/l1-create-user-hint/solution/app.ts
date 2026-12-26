@@ -31,7 +31,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     },
   }, async (
     request: FastifyRequest<{ Body: CreateUser }>,
-    reply: FastifyReply,
+    reply: FastifyReply<{ Body: CreateUser }>,
   ) => {
     return reply.code(201).send({
       meta: { code: 201, status: 'success', message: 'created' },
