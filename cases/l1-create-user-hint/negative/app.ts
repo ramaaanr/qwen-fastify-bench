@@ -1,17 +1,35 @@
-import Fastify, { type FastifyError } from 'fastify'
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyRequest,
+  type FastifyReply,
+} from 'fastify'
 import { randomUUID } from 'node:crypto'
 
-export async function buildApp() {
+type CreateUser = {
+  name: string
+}
+
+export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify()
-  app.setErrorHandler((err: FastifyError, _req, reply) => {
+
+  app.setErrorHandler((err: FastifyError, _request, reply) => {
     const code = err.validation ? 400 : 500
-    return reply.code(code).send({ meta: { code, status: 'error', message: err.message }, data: null })
+    return reply.code(code).send({
+      meta: { code, status: 'error', message: err.message },
+      data: null,
+    })
   })
-  app.post<{ Body: { name: string } }>('/users', {
-    schema: { body: { type: 'object', required: ['name'], properties: { name: { type: 'string', minLength: 3 } } } },
-  }, async (req, reply) => reply.code(201).send({
-    meta: { code: 201, status: 'success', message: 'created' },
-    data: { id: randomUUID(), name: req.body.name },
-  }))
+
+  app.post<{ Body: CreateUser }>('/users', async (
+    request: FastifyRequest<{ Body: CreateUser }>,
+    reply: FastifyReply,
+  ) => {
+    return reply.code(201).send({
+      meta: { code: 201, status: 'success', message: 'created' },
+      data: { id: randomUUID(), name: request.body.name },
+    })
+  })
+
   return app
 }
