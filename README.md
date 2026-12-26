@@ -1,12 +1,12 @@
 # qwen-bench
 
-Benchmark code generation TypeScript + Fastify untuk Qwen3.5-4B lokal melalui llama.cpp.
+Benchmark code generation TypeScript + Fastify melalui API chat-completions. Default provider adalah Qwen3.5-4B lokal melalui llama.cpp; provider lain dapat dipilih lewat `.env`.
 
 ## Prasyarat
 
 - Node.js 22+
 - Docker tersedia dari environment tempat runner dijalankan.
-- `llama-server` berjalan dan dapat diakses melalui `config.json`.
+- `llama-server` berjalan jika menggunakan provider lokal, atau API key dan akses jaringan jika menggunakan provider hosted.
 - Docker image benchmark sudah dibangun.
 
 ## Menjalankan
@@ -17,7 +17,7 @@ npm run build:image
 npm run validate
 ```
 
-Jalankan `llama-server` di terminal terpisah. Konfigurasi server (GPU offload, context, batch, dan port) ada di `scripts/start-server.ps1`.
+Untuk provider llama.cpp, jalankan `llama-server` di terminal terpisah. Konfigurasi server (GPU offload, context, batch, dan port) ada di `scripts/start-server.ps1`. Provider hosted tidak memerlukan proses `llama-server`.
 
 Mulai dari smoke test paling sederhana:
 
@@ -163,7 +163,7 @@ Bandingkan initial pass rate, final pass rate, recovery rate, token overhead, da
 
 ## Validasi harness
 
-`npm run test:runner` menjalankan unit test parser output dan pembentukan repair prompt.
+`npm run test:runner` menjalankan unit test parser output, repair prompt, pemuatan environment, dan pembentukan request provider.
 
 `npm run validate` wajib dijalankan setelah menambah atau mengubah case:
 - Reference solution harus menghasilkan `PASS`.
