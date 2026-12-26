@@ -2,7 +2,7 @@ import Fastify, { type FastifyError } from 'fastify'
 import { randomUUID } from 'node:crypto'
 
 export async function buildApp() {
-  const app = Fastify()
+  const app = Fastify({ ajv: { customOptions: { coerceTypes: false } } })
   app.setErrorHandler((err: FastifyError, _req, reply) => {
     const code = err.validation ? 422 : 500
     return reply.code(code).send({ meta: { code, status: 'error', message: err.message }, data: null })
