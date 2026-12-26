@@ -7,7 +7,7 @@
     "validate": "tsx runner/run.ts --validate",
     "bench": "tsx runner/run.ts",
     "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --types node runner/run.ts",
-    "test:runner": "tsx --test runner/extract-code.test.ts"
+    "test:runner": "tsx --test runner/extract-code.test.ts runner/repair.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.18.0",
