@@ -8,7 +8,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parseArgs, promisify } from 'node:util'
 import { extractCode } from './extract-code.js'
-import { buildRepairMessages, shouldAttemptRepair } from './repair.js'
+import { buildRepairMessages, MAX_REPAIR_ATTEMPTS, shouldAttemptRepair } from './repair.js'
 
 const exec = promisify(execFile)
 const { values: args } = parseArgs({ options: {
@@ -69,7 +69,8 @@ const props: any = await fetch(`${config.baseUrl}/props`).then(r => r.json())
 const out = path.join('results', new Date().toISOString().replace(/[:.]/g, '-'))
 await mkdir(out, { recursive: true })
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({
-  config, thinking: args.think, repair: args.repair, repairAttempts: args.repair ? 1 : 0,
+  config, thinking: args.think, repair: args.repair,
+  maxRepairAttempts: args.repair ? MAX_REPAIR_ATTEMPTS : 0,
   runs, serverBuild: props.build_info, chatTemplate: props.chat_template,
   modelSha256: await hashFile(config.modelPath), imageId: imageId.trim(),
 }, null, 2))
@@ -116,61 +117,106 @@ for (const name of names) {
       record.initialStatus = record.status
 
       if (args.repair && code && shouldAttemptRepair(record.initialStatus)) {
-        const repairDir = path.join(runDir, 'repair')
-        const repairSrcDir = path.join(repairDir, 'src')
-        await mkdir(repairDir, { recursive: true })
-        await mkdir(repairSrcDir, { recursive: true })
-
-        const diagnosticLog = await readFile(path.join(runDir, 'test.log'), 'utf8')
-        const repairMessages = buildRepairMessages(prompt, code, diagnosticLog)
-        const repairRequest = { ...request, messages: repairMessages, seed: request.seed + 1_000_000 }
+        let candidate = code
+        let diagnosticLog = await readFile(path.join(runDir, 'test.log'), 'utf8')
         record.repairAttempted = true
-        record.repairSeed = repairRequest.seed
-        record.repairPromptHash = createHash('sha256')
-          .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\n'))
-          .digest('hex')
+        record.repairHistory = []
 
-        const repairStart = performance.now()
-        try {
-          const repairRes = await fetch(`${config.baseUrl}/v1/chat/completions`, {
-            dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(repairRequest), signal: AbortSignal.timeout(config.requestTimeoutMs),
-          })
-          const repairBody = await repairRes.text()
-          await writeFile(path.join(repairDir, 'raw.json'), JSON.stringify({
-            request: repairRequest, httpStatus: repairRes.status, body: repairBody,
-          }, null, 2))
-          if (!repairRes.ok) throw new Error(`HTTP ${repairRes.status}: ${repairBody.slice(0, 300)}`)
+        for (let attempt = 1; attempt <= MAX_REPAIR_ATTEMPTS; attempt++) {
+          const attemptDir = path.join(runDir, 'repair', `attempt-${attempt}`)
+          const attemptSrcDir = path.join(attemptDir, 'src')
+          await mkdir(attemptDir, { recursive: true })
+          await mkdir(attemptSrcDir, { recursive: true })
 
-          const repairJson = JSON.parse(repairBody)
-          const repairChoice = repairJson.choices[0]
-          Object.assign(record, {
-            repairGenerationMs: Math.round(performance.now() - repairStart),
-            repairFinishReason: repairChoice.finish_reason,
-            repairUsage: repairJson.usage,
-            repairTokPerSec: repairJson.timings?.predicted_per_second,
-          })
+          const repairMessages = buildRepairMessages(prompt, candidate, diagnosticLog, attempt)
+          const repairRequest = {
+            ...request,
+            messages: repairMessages,
+            seed: request.seed + attempt * 1_000_000,
+          }
+          const repairPromptHash = createHash('sha256')
+            .update(repairMessages.map(message => `${message.role}:${message.content}`).join('\n'))
+            .digest('hex')
 
-          const repairedCode = extractCode(repairChoice.message.content ?? '')
-          let repairStatus: string
-
-          if (repairChoice.finish_reason === 'length') repairStatus = 'OUTPUT_TRUNCATED'
-          else if (!repairedCode) repairStatus = 'NO_CODE'
-          else {
-            await writeFile(path.join(repairSrcDir, 'app.ts'), repairedCode)
-            const repairTest = await runTests(dir, repairSrcDir)
-            await writeFile(path.join(repairDir, 'test.log'), repairTest.log)
-            record.repairTestMs = repairTest.testMs
-            repairStatus = repairTest.status
+          const attemptStart = performance.now()
+          let attemptStatus = 'API_ERROR'
+          let nextCandidate: string | null = null
+          let nextDiagnostics: string | null = null
+          const attemptRecord: any = {
+            attempt,
+            seed: repairRequest.seed,
+            promptHash: repairPromptHash,
           }
 
-          record.repairStatus = repairStatus
-          if (['PASS', 'TYPE_FAIL', 'TEST_FAIL'].includes(repairStatus)) {
-            record.status = repairStatus
+          try {
+            const repairRes = await fetch(`${config.baseUrl}/v1/chat/completions`, {
+              dispatcher, method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(repairRequest), signal: AbortSignal.timeout(config.requestTimeoutMs),
+            })
+            const repairBody = await repairRes.text()
+            await writeFile(path.join(attemptDir, 'raw.json'), JSON.stringify({
+              request: repairRequest, httpStatus: repairRes.status, body: repairBody,
+            }, null, 2))
+            if (!repairRes.ok) throw new Error(`HTTP ${repairRes.status}: ${repairBody.slice(0, 300)}`)
+
+            const repairJson = JSON.parse(repairBody)
+            const repairChoice = repairJson.choices[0]
+            Object.assign(attemptRecord, {
+              generationMs: Math.round(performance.now() - attemptStart),
+              finishReason: repairChoice.finish_reason,
+              usage: repairJson.usage,
+              tokPerSec: repairJson.timings?.predicted_per_second,
+            })
+
+            const repairedCode = extractCode(repairChoice.message.content ?? '')
+            if (repairChoice.finish_reason === 'length') {
+              attemptStatus = 'OUTPUT_TRUNCATED'
+            } else if (!repairedCode) {
+              attemptStatus = 'NO_CODE'
+            } else {
+              await writeFile(path.join(attemptSrcDir, 'app.ts'), repairedCode)
+              const repairTest = await runTests(dir, attemptSrcDir)
+              await writeFile(path.join(attemptDir, 'test.log'), repairTest.log)
+              Object.assign(attemptRecord, { testMs: repairTest.testMs })
+              attemptStatus = repairTest.status
+
+              if (['PASS', 'TYPE_FAIL', 'TEST_FAIL'].includes(attemptStatus)) {
+                record.status = attemptStatus
+              }
+              if (shouldAttemptRepair(attemptStatus)) {
+                nextCandidate = repairedCode
+                nextDiagnostics = repairTest.log
+              }
+            }
+          } catch (e: any) {
+            attemptStatus = e.name === 'TimeoutError' ? 'MODEL_TIMEOUT' : 'API_ERROR'
+            attemptRecord.error = String(e.cause?.message ?? e.message)
+            attemptRecord.generationMs = Math.round(performance.now() - attemptStart)
           }
-        } catch (e: any) {
-          record.repairStatus = e.name === 'TimeoutError' ? 'MODEL_TIMEOUT' : 'API_ERROR'
-          record.repairError = String(e.cause?.message ?? e.message)
+
+          attemptRecord.status = attemptStatus
+          record.repairHistory.push(attemptRecord)
+          record.repairAttempts = attempt
+          record.repairStatus = attemptStatus
+
+          // Keep first-attempt fields for compatibility with existing result analysis.
+          if (attempt === 1) {
+            record.repairSeed = repairRequest.seed
+            record.repairPromptHash = repairPromptHash
+            if (attemptRecord.generationMs !== undefined) record.repairGenerationMs = attemptRecord.generationMs
+            if (attemptRecord.finishReason !== undefined) record.repairFinishReason = attemptRecord.finishReason
+            if (attemptRecord.usage !== undefined) record.repairUsage = attemptRecord.usage
+            if (attemptRecord.tokPerSec !== undefined) record.repairTokPerSec = attemptRecord.tokPerSec
+            if (attemptRecord.testMs !== undefined) record.repairTestMs = attemptRecord.testMs
+          }
+
+          // Stop on success or when the latest result is not a repairable code failure.
+          if (attemptStatus === 'PASS' || !shouldAttemptRepair(attemptStatus)) break
+          if (nextCandidate === null || nextDiagnostics === null) break
+
+          // The next attempt repairs the latest candidate using the latest diagnostics.
+          candidate = nextCandidate
+          diagnosticLog = nextDiagnostics
         }
       }
     } catch (e: any) {
@@ -178,7 +224,7 @@ for (const name of names) {
       record.error = String(e.cause?.message ?? e.message)
     }
     results.push(record)
-    console.log(`${name} #${i}: ${record.status}${record.repairStatus ? ` (repair: ${record.repairStatus})` : ''}`)
+    console.log(`${name} #${i}: ${record.status}${record.repairStatus ? ` (repair: ${record.repairStatus}, attempts: ${record.repairAttempts})` : ''}`)
     // ditulis tiap run supaya hasil tidak hilang kalau proses berhenti
     const summary = names.map(n => {
       const all = results.filter(r => r.case === n)
@@ -190,6 +236,7 @@ for (const name of names) {
         pass: valid.filter(r => r.status === 'PASS').length,
         repairedPass: valid.filter(r => r.initialStatus && r.initialStatus !== 'PASS' && r.status === 'PASS').length,
         repairAttempts: all.filter(r => r.repairAttempted).length,
+        repairRequests: all.reduce((total, r) => total + (r.repairAttempts ?? 0), 0),
         anyPass: valid.some(r => r.status === 'PASS'),
         infraErrors: all.length - valid.length,
       }
