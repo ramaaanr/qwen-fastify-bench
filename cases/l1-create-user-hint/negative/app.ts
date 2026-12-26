@@ -21,7 +21,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     })
   })
 
-  app.post<{ Body: CreateUser }>('/users', async (
+  app.post<{ Body: CreateUser }>('/users', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['name'],
+        properties: { name: { type: 'string', minLength: 3 } },
+      },
+    },
+  }, async (
     request: FastifyRequest<{ Body: CreateUser }>,
     reply: FastifyReply,
   ) => {
