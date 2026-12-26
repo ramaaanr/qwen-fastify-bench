@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   buildRepairMessages,
+  MAX_REPAIR_ATTEMPTS,
   MAX_REPAIR_DIAGNOSTICS_CHARS,
   shouldAttemptRepair,
 } from './repair.js'
@@ -16,7 +17,11 @@ test('repair is attempted only for code validation failures', () => {
   assert.equal(shouldAttemptRepair('API_ERROR'), false)
 })
 
-test('repair conversation preserves the task and previous candidate', () => {
+test('repair workflow is capped at two attempts', () => {
+  assert.equal(MAX_REPAIR_ATTEMPTS, 2)
+})
+
+test('first repair conversation preserves the task and previous candidate', () => {
   const messages = buildRepairMessages(
     'Implement GET /health.',
     'export async function buildApp() {}',
@@ -28,6 +33,23 @@ test('repair conversation preserves the task and previous candidate', () => {
   assert.match(messages[1].content, /export async function buildApp/)
   assert.match(messages[2].content, /TS2339/)
   assert.match(messages[2].content, /complete replacement/)
+  assert.match(messages[2].content, /Repair attempt 1 of 2/)
+})
+
+test('second repair receives the latest candidate and latest diagnostics', () => {
+  const messages = buildRepairMessages(
+    'Implement GET /health.',
+    'export async function buildApp() { return latestCandidate }',
+    'TS2322: Latest repair still has a type mismatch.',
+    2,
+  )
+
+  assert.match(messages[1].content, /latestCandidate/)
+  assert.match(messages[2].content, /Repair attempt 2 of 2/)
+  assert.match(messages[2].content, /already been through 1 repair attempt/)
+  assert.match(messages[2].content, /latest candidate/)
+  assert.match(messages[2].content, /TS2322/)
+  assert.doesNotMatch(messages[2].content, /TS2339/)
 })
 
 test('repair diagnostics are bounded to the most recent output', () => {
