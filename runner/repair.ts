@@ -4,6 +4,7 @@ export type ChatMessage = {
 }
 
 export const MAX_REPAIR_DIAGNOSTICS_CHARS = 6_000
+export const MAX_REPAIR_ATTEMPTS = 2
 
 const REPAIRABLE_STATUSES = new Set(['TYPE_FAIL', 'TEST_FAIL'])
 
@@ -23,8 +24,17 @@ export function buildRepairMessages(
   originalPrompt: string,
   candidate: string,
   diagnosticLog: string,
+  attempt = 1,
 ): ChatMessage[] {
   const diagnostics = compactDiagnostics(diagnosticLog)
+  const attemptContext = attempt === 1
+    ? `Repair attempt 1 of ${MAX_REPAIR_ATTEMPTS}. This is the first repair attempt for this candidate.`
+    : [
+        `Repair attempt ${attempt} of ${MAX_REPAIR_ATTEMPTS}.`,
+        `The candidate above has already been through ${attempt - 1} repair attempt(s) and still failed validation.`,
+        'The source above is the latest candidate, not the original failed source.',
+        'Use the latest diagnostics to fix the remaining errors; do not blindly repeat the previous changes.',
+      ].join('\n')
 
   return [
     { role: 'user', content: originalPrompt },
@@ -36,7 +46,7 @@ export function buildRepairMessages(
       role: 'user',
       content: [
         'The candidate above failed the benchmark validation.',
-        'Repair it once using the validation diagnostics below.',
+        attemptContext,
         '',
         'Rules:',
         '- Preserve every requirement from the original task.',
