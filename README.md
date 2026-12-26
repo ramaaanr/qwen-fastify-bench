@@ -126,7 +126,28 @@ npm run bench -- --case l1-create-user --runs 1 --repair
 |---|---|---|
 | L0 — Health check | Smoke test Fastify | Import, factory `buildApp()`, satu route GET, response JSON |
 | L1 — Create user | API dasar dengan validasi | POST, request body, validasi tipe/panjang, status code, response envelope |
+| L1-Hint — Create user with hints | Eksperimen prompt engineering L1 | Oracle test sama dengan L1; prompt ditambah petunjuk struktur `buildApp`, route generic `CreateUser`, dan tipe Fastify |
 | L2 — Pagination | Logika query dan pagination | Default query, batas input, slicing data, metadata, dan navigation links |
+
+### Eksperimen prompt hint L1
+
+Case `l1-create-user-hint` memakai test, reference behavior, dan negative fixture yang sama dengan `l1-create-user`. Satu-satunya variabel eksperimen yang dimaksudkan berbeda adalah prompt: case hint menambahkan petunjuk agar model mendeklarasikan `buildApp` satu kali, menggunakan `app.post<{ Body: CreateUser }>(...)`, serta mengenali tipe `FastifyInstance`, `FastifyRequest`, dan `FastifyReply`.
+
+Bandingkan kedua case menggunakan model, konfigurasi sampling, dan jumlah run yang sama. Seed tiap pasangan run sama karena runner menggunakan seed berdasarkan nomor run:
+
+```bash
+npm run bench -- --case l1-create-user --runs 20
+npm run bench -- --case l1-create-user-hint --runs 20
+```
+
+Untuk menguji workflow repair secara terpisah:
+
+```bash
+npm run bench -- --case l1-create-user --runs 20 --repair
+npm run bench -- --case l1-create-user-hint --runs 20 --repair
+```
+
+Bandingkan `initialPass` untuk mengukur pengaruh hint terhadap generasi pertama, lalu `pass` dan `repairedPass` untuk mengukur dampaknya ketika repair diaktifkan. Jangan ubah test oracle atau parameter sampling di tengah pasangan eksperimen.
 
 Gunakan L0 untuk memastikan model dapat menghasilkan file Fastify yang valid dan melewati harness. Gunakan L1 dan L2 untuk mengukur kemampuan implementasi API yang lebih realistis. Jangan menyamakan hasil L0 dengan kemampuan coding agent pada repository besar.
 
