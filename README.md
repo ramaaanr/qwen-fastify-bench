@@ -56,9 +56,9 @@ Path model, sampling, dan batas token ada di `config.json`.
 
 Gunakan L0 untuk memastikan model dapat menghasilkan file Fastify yang valid dan melewati harness. Gunakan L1 dan L2 untuk mengukur kemampuan implementasi API yang lebih realistis. Jangan menyamakan hasil L0 dengan kemampuan coding agent pada repository besar.
 
-## L0-E — One-shot repair loop
+## L0-E — Sequential two-attempt repair loop
 
-L0-E menguji apakah satu siklus feedback dari compiler/test runner dapat memperbaiki kandidat yang gagal. Ini merupakan mode runner opt-in, bukan perubahan pada prompt L0 atau baseline.
+L0-E menguji apakah feedback compiler/test runner dapat memperbaiki kandidat yang gagal. Fitur ini opt-in melalui `--repair`, bukan perubahan pada prompt case atau baseline.
 
 Jalankan baseline dan repair dengan case, jumlah run, konfigurasi sampling, serta seed awal yang sama:
 
@@ -69,19 +69,23 @@ npm run bench -- --case l0-health-check --runs 5 --repair
 
 Dengan `--repair`, runner:
 1. Menghasilkan kandidat awal dan menjalankan typecheck serta Vitest.
-2. Jika status awal `TYPE_FAIL` atau `TEST_FAIL`, mengirim satu permintaan repair yang memuat prompt asli, kandidat sebelumnya, dan diagnostic output.
-3. Menjalankan validasi sekali lagi terhadap hasil repair.
-4. Menyimpan output awal dan hasil repair secara terpisah.
+2. Jika status awal `TYPE_FAIL` atau `TEST_FAIL`, mengirim repair attempt pertama dengan prompt asli, kandidat awal, dan diagnostic output.
+3. Memvalidasi hasil attempt pertama. Jika masih `TYPE_FAIL` atau `TEST_FAIL`, attempt kedua menerima **kode hasil attempt pertama** dan **diagnostic terbaru**.
+4. Menghentikan repair segera setelah `PASS`, atau jika respons model tidak menghasilkan kode yang bisa divalidasi, terjadi timeout, atau terjadi error API/infrastruktur.
+5. Mempertahankan artefak setiap attempt secara terpisah.
 
-Repair tidak dijalankan untuk `PASS`, `NO_CODE`, `OUTPUT_TRUNCATED`, timeout, atau error infrastruktur. Maksimal satu permintaan repair dilakukan untuk setiap sampel. Seed repair deterministik, yaitu seed awal ditambah `1_000_000`.
+Maksimal dua permintaan repair dilakukan untuk setiap sampel. Repair tidak dijalankan untuk `PASS`, `NO_CODE`, `OUTPUT_TRUNCATED`, timeout, atau error infrastruktur. Seed repair deterministik: attempt pertama memakai seed awal + `1_000_000`, attempt kedua memakai seed awal + `2_000_000`.
 
-Output repair disimpan di folder `repair/` pada setiap run. `summary.json` membedakan:
+Output disimpan di `repair/attempt-1/` dan `repair/attempt-2/`, masing-masing berisi request/response `raw.json`, kode `src/app.ts`, dan `test.log` ketika file berhasil dihasilkan dan divalidasi. `repairHistory` pada tiap record menyimpan status, seed, prompt hash, token usage, serta waktu setiap attempt.
+
+Ringkasan:
 - `initialPass`: sampel yang lulus pada generasi pertama.
 - `pass`: sampel yang lulus setelah seluruh alur.
 - `repairedPass`: sampel yang awalnya gagal lalu lulus setelah repair.
-- `repairAttempts`: jumlah sampel yang menjalani permintaan repair.
+- `repairAttempts`: jumlah sampel yang menjalani repair (bukan jumlah request).
+- `repairRequests`: total permintaan repair yang benar-benar dicoba di seluruh sampel.
 
-Bandingkan `initialPass`, `pass`, dan `repairedPass`, serta biaya token dan latensi dari permintaan kedua. Jangan menyimpulkan keberhasilan hanya dari `anyPass`.
+Bandingkan initial pass rate, final pass rate, recovery rate, token overhead, dan latensi. Jangan menyimpulkan keberhasilan hanya dari `anyPass`.
 
 ## Validasi harness
 
@@ -106,14 +110,14 @@ Jika validasi gagal, periksa test, fixture, dan environment sebelum menjalankan 
 ## Output
 
 Setiap run disimpan di `results/<run-id>/`:
-- `manifest.json`: konfigurasi, build server, hash model, dan image ID.
-- `summary.json`: ringkasan seluruh run.
+- `manifest.json`: konfigurasi, build server, hash model, image ID, dan maksimal jumlah repair attempt.
+- `summary.json`: ringkasan seluruh run dan histori hasil repair.
 - `raw.json`: request dan response generasi awal.
 - `src/app.ts`: kode kandidat awal.
 - `test.log`: output type-check dan Vitest awal.
-- `repair/raw.json`: request dan response repair, jika repair dijalankan.
-- `repair/src/app.ts`: kode hasil repair.
-- `repair/test.log`: output validasi hasil repair.
+- `repair/attempt-1/raw.json` dan `repair/attempt-2/raw.json`: request dan response setiap attempt yang dicoba.
+- `repair/attempt-N/src/app.ts`: kode hasil attempt.
+- `repair/attempt-N/test.log`: output validasi hasil attempt.
 
 `pass / samples` adalah estimasi pass@1 pada sampel yang valid. `anyPass` menunjukkan setidaknya satu run lulus. API dan Docker errors tidak dihitung sebagai sampel valid.
 
@@ -130,4 +134,4 @@ Pastikan prompt hanya berisi requirement yang memang boleh diketahui model. Simp
 ## Batasan
 
 - Test dan kandidat berada dalam container yang sama. Kode kandidat secara teknis dapat membaca file test; test belum benar-benar tersembunyi.
-- Harness saat ini belum menyediakan lint, UI, atau metrik RAM/GPU. Repair loop dibatasi satu kali dan tidak memakai lint atau test tambahan.
+- Harness saat ini belum menyediakan lint, UI, atau metrik RAM/GPU. Repair loop dibatasi maksimal dua kali dan tidak memakai lint atau test tambahan.
